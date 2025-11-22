@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Yuvarlak Toplar Oyunu (HTML)</title>
+  <style>
+    :root{ --bg:#07101a; --panel: rgba(255,255,255,0.04); --accent:#4ee1a1; }
+    html,body{ height:100%; margin:0; font-family:system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial; background:var(--bg); color:#eef; }
+
+    /* Üst sıralama barı */
+    #topBar{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; box-sizing:border-box; }
+    #topBar .title{ font-weight:700; font-size:18px; }
+    #topBar .leaderTop{ background:var(--panel); padding:8px 10px; border-radius:10px; min-width:260px; max-width:60%; }
+    #topBar .leaderTop .row{ display:flex; justify-content:space-between; font-size:13px; padding:2px 0 }
+
+    #gameWrap{ display:flex; gap:12px; padding:12px; box-sizing:border-box; height:calc(100vh - 64px); }
+    #left{ flex:1.6; position:relative; border-radius:12px; overflow:hidden; background:linear-gradient(180deg,#04101a 0%, #07101a 100%); }
+    canvas{ display:block; width:100%; height:100%; }
+    #ui{ position:absolute; left:12px; top:12px; z-index:10; display:flex; gap:8px; flex-direction:column; }
+    .panel{ background:var(--panel); padding:8px 10px; border-radius:10px; backdrop-filter: blur(6px); }
+    #score{ font-weight:700; font-size:18px; }
+    #controls{ display:flex; gap:6px; align-items:center; }
+    button{ background:transparent; border:1px solid rgba(255,255,255,0.06); color:#dfe; padding:6px 8px; border-radius:8px; cursor:pointer; }
+    #right{ width:300px; display:flex; flex-direction:column; gap:12px; }
+    h2{ margin:0 0 8px 0; font-size:16px }
+    .leaderboard{ background:var(--panel); padding:12px; border-radius:12px; overflow:auto; max-height:58vh; }
+    .row{ display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px dashed rgba(255,255,255,0.02); }
+    .muted{ color:rgba(255,255,255,0.6); font-size:13px }
+    footer{ margin-top:auto; font-size:13px; color:rgba(255,255,255,0.6); }
+    .hint{ font-size:13px }
+
+    /* mobil uyumluluk */
+    @media (max-width:900px){ #right{ display:none } #topBar .leaderTop{ display:none } }
+  </style>
+</head>
+<body>
+  <div id="topBar">
+    <div class="title">Yuvarlak Toplar — Fare + WASD ile oyna</div>
+    <div class="leaderTop panel" id="topLeaderboard">
+      <div style="font-weight:700; margin-bottom:6px">Yerel Sıralama (Top 5)</div>
+      <div id="topList"></div>
+    </div>
+    <div class="panel hint">Kontroller: Fareyle yönlendir veya W/A/S/D ile hareket et. "Skoru Kaydet" ile yerel sıralamaya ekle.</div>
+  </div>
+
+  <div id="gameWrap">
+    <div id="left">
+      <input type="file" id="imgUpload" accept="image/*" style="position:absolute;left:10px;top:10px;z-index:10;">
+      <canvas id="c"></canvas>
+      <div id="ui">
+        <div class="panel" id="score">Skor: <span id="scoreVal">0</span></div>
+        <div class="panel" id="controls">
+          <button id="respawn">Yeniden Başlat</button>
+          <button id="toggleBots">Botlar: Açık</button>
+          <button id="saveScore">Skoru Kaydet</button>
+        </div>
+      </div>
+    </div>
+    <div id="right">
+      <div class="panel">
+        <h2>Oyun Bilgisi</h2>
+        <div class="muted">Fareyle yönlendir veya W/A/S/D tuşlarıyla hareket et. Küçük yiyecekleri veya sizden küçük kullanıcıları yiyerek büyüyün. Harita genişletildi.</div>
+      </div>
+
+      <div class="panel">
+        <h2>Canlı Bilgiler</h2>
+        <div>Yiyilen: <span id="eatenCount">0</span></div>
+        <div>Yiyecek Sayısı: <span id="foodCount">0</span></div>
+        <div>Bot Sayısı: <span id="botCount">0</span></div>
+        <div>Kontroller: <span id="kbState">—</span></div>
+      </div>
+
+      <div class="panel">
+        <h2>Tam Yerel Sıralama (Top 10)</h2>
+        <div class="leaderboard" id="leaderboard"></div>
+      </div>
+
+      <footer class="panel">
+        <div class="muted">Tek dosya HTML. LocalStorage ile kaydeder. İstersen ekstra özellik ekleyeyim: online çok oyuncu, daha gelişmiş botlar vb.</div>
+      </footer>
+    </div>
+  </div>
+
+<script>
+// --- Büyük Harita Sistemine Geçildi (4000x4000) ---
+const WORLD_W = 4000;
+const WORLD_H = 4000;
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0;
+function resize(){ W = canvas.width = canvas.clientWidth; H = canvas.height = canvas.clientHeight; }
+window.addEventListener('resize', resize);
+resize();
+
+// --- Oyuncu ve dünya verileri ---
+let foods = [];
+let bots = [];
+let eatenCount = 0;
+let botEnabled = true;
+
+const playerImg = new Image();
+let playerImgLoaded = false;
+const imgUpload = document.getElementById('imgUpload');
+if(imgUpload){
+  imgUpload.addEventListener('change', e=>{
+    const file = e.target.files && e.target.files[0];
+    if(file){ playerImg.src = URL.createObjectURL(file); playerImg.onload = ()=>{ playerImgLoaded = true; }; }
+  });
+}
+
+// Oyuncu ismini oyun başında sor
+let playerName = prompt('İsmin ne?');
+if(!playerName || playerName.trim()==='') playerName = 'Oyuncu';
+
+const player = {
+  x: WORLD_W/2,
+  y: WORLD_H/2,
+  mass: 550,
+  vx: 0, vy: 0,
+  baseSpeed: 0.15,
+  color: '#4ee1a1',
+  name: playerName
+};
+
+function radiusFromMass(m){ return Math.max(4, Math.sqrt(m)); }
+
+// Fare takibi
+let mouse = { x: 0, y: 0, active: false };
+canvas.addEventListener('mousemove', e=>{
+  const rect = canvas.getBoundingClientRect();
+  mouse.x = e.clientX - rect.left;
+  mouse.y = e.clientY - rect.top;
+  mouse.active = true;
+});
+canvas.addEventListener('mouseleave', ()=>{ mouse.active = false; });
+
+// WASD kontroll
+const keys = { w:false, a:false, s:false, d:false };
+window.addEventListener('keydown', e=>{
+  const k = e.key.toLowerCase(); if(k in keys) keys[k] = true;
+});
+window.addEventListener('keyup', e=>{
+  const k = e.key.toLowerCase(); if(k in keys) keys[k] = false;
+});
+
+function randomColor(){ const t = Math.random(); if(t<0.33) return '#7fb3ff'; if(t<0.66) return '#ffd17f'; return '#ff7fb3'; }
+
+function spawnFood(n = 500){
+  for(let i=0;i<n;i++) foods.push({ x: Math.random()*WORLD_W, y: Math.random()*WORLD_H, mass: 6 + Math.random()*14, color: randomColor() });
+}
+function spawnBots(n = 12){
+  for(let i=0;i<n;i++) bots.push({ x: Math.random()*WORLD_W, y: Math.random()*WORLD_H, mass: 300 + Math.random()*500, vx: (Math.random()-0.5)*1.2, vy: (Math.random()-0.5)*1.2, color: randomColor(), name: 'Bot'+(i+1) });
+}
+
+spawnFood(800);
+bots = []; spawnBots(14);
+
+// Kamera: oyuncuyu merkeze alır
+function getCam(){ return { x: player.x - W/2, y: player.y - H/2 }; }
+
+function clampWorld(o){
+  if(o.x < 0) o.x = 0; if(o.x > WORLD_W) o.x = WORLD_W;
+  if(o.y < 0) o.y = 0; if(o.y > WORLD_H) o.y = WORLD_H;
+}
+
+let last = performance.now();
+function step(now){
+  const dtMs = Math.min(40, now - last);
+  last = now;
+  const dt = dtMs / 16.6667; // normalize to ~60FPS ticks
+  update(dt);
+  draw();
+  requestAnimationFrame(step);
+}
+requestAnimationFrame(step);
+
+function update(dt){
+  // hareket girdisi (WASD öncelikli)
+  let inX = 0, inY = 0;
+  if(keys.w) inY -= 1; if(keys.s) inY += 1; if(keys.a) inX -= 1; if(keys.d) inX += 1;
+
+  if(inX !== 0 || inY !== 0){
+    const L = Math.hypot(inX, inY) || 1; inX /= L; inY /= L;
+    const sp = Math.max(0.6, 7 - radiusFromMass(player.mass)*0.03);
+    player.vx += inX * player.baseSpeed * sp * dt * 1.2;
+    player.vy += inY * player.baseSpeed * sp * dt * 1.2;
+    document.getElementById('kbState').innerText = 'WASD aktif';
+  } else if(mouse.active){
+    const cam = getCam();
+    const dx = (mouse.x + cam.x) - player.x;
+    const dy = (mouse.y + cam.y) - player.y;
+    const D = Math.hypot(dx, dy) || 1;
+    const sp = Math.max(0.6, 7 - radiusFromMass(player.mass)*0.03);
+    player.vx += (dx / D) * player.baseSpeed * sp * dt;
+    player.vy += (dy / D) * player.baseSpeed * sp * dt;
+    document.getElementById('kbState').innerText = 'Fare aktif';
+  } else {
+    document.getElementById('kbState').innerText = 'Beklemede';
+  }
+
+  // hareket uygula
+  player.vx *= 0.91; player.vy *= 0.91;
+  player.x += player.vx * dt; player.y += player.vy * dt;
+  clampWorld(player);
+
+  // botlar güncelle
+  if(botEnabled){
+    for(const b of bots){
+      // Botlar oyuncuyu kovalasın; hız mesafeye ve büyüklüğe göre değişsin
+      const dx = player.x - b.x;
+      const dy = player.y - b.y;
+      const dist = Math.hypot(dx, dy) || 1;
+
+      // Temel hız: botun size'ına göre küçükler daha çevik, uzaklaştıkça yavaşlar
+      let baseSpeed = 0.6 + (Math.max(0, (player.mass - b.mass)) / 1000);
+      if(dist < 800) baseSpeed += 0.8;
+      if(dist < 400) baseSpeed += 1.2;
+
+      // Normalize yön ve biraz rastgelelik ekle (mükemmel hedeflemeyi önler)
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const jitter = (Math.random() - 0.5) * 0.3;
+
+      b.vx = (nx * baseSpeed + jitter);
+      b.vy = (ny * baseSpeed + jitter);
+
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      clampWorld(b);
+    }
+  }
+// yiyecek çarpışmaları (oyuncu)
+  for(let i = foods.length - 1; i >= 0; i--){
+    const f = foods[i];
+    const d = Math.hypot(f.x - player.x, f.y - player.y);
+    if(d < radiusFromMass(player.mass) - 2){
+      player.mass += f.mass * 0.9;
+      foods.splice(i, 1);
+      eatenCount++;
+    }
+  }
+
+  // oyuncu <-> bot etkileşimleri
+  for(let i = bots.length - 1; i >= 0; i--){
+    const b = bots[i];
+    const d = Math.hypot(b.x - player.x, b.y - player.y);
+    const rP = radiusFromMass(player.mass), rB = radiusFromMass(b.mass);
+    if(d < Math.abs(rP - rB) * 1.1){
+      if(rP > rB * 1.05){
+        player.mass += b.mass * 0.9; bots.splice(i, 1); eatenCount++;
+      } else if(rB > rP * 1.05){
+        // Eğer bot benden büyükse -> ölüyorum: tam respawn
+        alert("malmısın aq");
+      player.mass = 550;
+        player.x = WORLD_W / 2; player.y = WORLD_H / 2; player.vx = 0; player.vy = 0;
+      }
+    }
+  }
+
+  if(foods.length < 300) spawnFood(400);
+
+  // UI
+  const sv = document.getElementById('scoreVal'); if(sv) sv.innerText = Math.floor(player.mass);
+  const ec = document.getElementById('eatenCount'); if(ec) ec.innerText = eatenCount;
+  const fc = document.getElementById('foodCount'); if(fc) fc.innerText = foods.length;
+  const bc = document.getElementById('botCount'); if(bc) bc.innerText = bots.length;
+}
+
+function draw(){
+  const cam = getCam();
+  ctx.clearRect(0, 0, W, H);
+
+  // arkaplan ızgara (kamera ile görünür alanı sınırla)
+  ctx.save(); ctx.globalAlpha = 0.06; ctx.fillStyle = '#fff';
+  for(let gx = 0; gx < WORLD_W; gx += 100){
+    for(let gy = 0; gy < WORLD_H; gy += 100){
+      if(gx >= cam.x && gx <= cam.x + W && gy >= cam.y && gy <= cam.y + H){
+        ctx.fillRect(gx - cam.x, gy - cam.y, 1, 1);
+      }
+    }
+  }
+  ctx.restore();
+
+  // yiyecekler
+  for(const f of foods){
+    const x = f.x - cam.x, y = f.y - cam.y;
+    if(x < -50 || x > W + 50 || y < -50 || y > H + 50) continue;
+    const r = radiusFromMass(f.mass);
+    ctx.beginPath(); ctx.fillStyle = f.color; ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.closePath();
+  }
+
+  // botlar
+  for(const b of bots){
+    const x = b.x - cam.x, y = b.y - cam.y;
+    if(x < -100 || x > W + 100 || y < -100 || y > H + 100) continue;
+    const r = radiusFromMass(b.mass);
+    ctx.beginPath(); ctx.fillStyle = b.color; ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.closePath();
+    ctx.font = '12px monospace'; ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.textAlign = 'center'; ctx.fillText(b.name, x, y - r - 6);
+  }
+
+  // oyuncu (kamera merkezinde)
+  const r = radiusFromMass(player.mass);
+  const centerX = W / 2, centerY = H / 2;
+  if(playerImgLoaded){
+    ctx.save();
+    ctx.beginPath(); ctx.arc(centerX, centerY, r, 0, Math.PI*2); ctx.clip();
+    // resim kareye sığacak şekilde çizilir
+    ctx.drawImage(playerImg, centerX - r, centerY - r, r * 2, r * 2);
+    ctx.restore();
+  } else {
+    ctx.beginPath();
+    const g = ctx.createRadialGradient(centerX, centerY, r*0.2, centerX, centerY, r);
+    g.addColorStop(0, 'rgba(78,225,161,0.95)'); g.addColorStop(1, 'rgba(78,225,161,0.05)');
+    ctx.fillStyle = g; ctx.arc(centerX, centerY, r, 0, Math.PI*2); ctx.fill(); ctx.closePath();
+  }
+
+  // oyuncu ismi
+  ctx.font = '14px system-ui'; ctx.fillStyle = '#042'; ctx.textAlign = 'center'; ctx.fillText(player.name, centerX, centerY + 4);
+}
+
+// Kontroller (UI düğmeleri)
+const respawnBtn = document.getElementById('respawn'); if(respawnBtn) respawnBtn.addEventListener('click', ()=>{
+  player.mass = 550; player.x = WORLD_W/2; player.y = WORLD_H/2; player.vx = 0; player.vy = 0; eatenCount = 0; foods = []; bots = []; spawnFood(240); spawnBots(8); updateLeaderboardUI();
+});
+const toggleBotsBtn = document.getElementById('toggleBots'); if(toggleBotsBtn) toggleBotsBtn.addEventListener('click', e=>{ botEnabled = !botEnabled;
+  if(!botEnabled){ bots.length = 0; } toggleBotsBtn.innerText = 'Botlar: ' + (botEnabled ? 'Açık' : 'Kapalı'); if(botEnabled && bots.length === 0) spawnBots(4); });
+
+// Leaderboard (localstorage)
+function loadLeaderboard(){ try{ return JSON.parse(localStorage.getItem('agar_local_leaderboard')||'[]'); }catch(e){ return []; } }
+function saveLeaderboard(list){ localStorage.setItem('agar_local_leaderboard', JSON.stringify(list)); }
+function updateLeaderboardUI(){
+  const lb = loadLeaderboard().slice(0,10);
+  const container = document.getElementById('leaderboard'); if(container) container.innerHTML = '';
+  if(!container) return;
+  if(lb.length === 0){ container.innerHTML = '<div class="muted">Henüz kayıt yok.</div>'; } else {
+    lb.forEach((it, idx)=>{ const div = document.createElement('div'); div.className='row'; div.innerHTML = `<div>#${idx+1} <strong>${escapeHtml(it.name)}</strong></div><div>${Math.floor(it.score)}</div>`; container.appendChild(div); });
+  }
+  // üstteki kısa liste
+  const top = document.getElementById('topList'); if(top){ top.innerHTML = ''; const t5 = lb.slice(0,5); if(t5.length === 0) top.innerHTML = '<div class="muted">Henüz kayıt yok.</div>'; else t5.forEach((it, idx)=>{ const r = document.createElement('div'); r.className='row'; r.innerHTML = `<div>#${idx+1} ${escapeHtml(it.name)}</div><div>${Math.floor(it.score)}</div>`; top.appendChild(r); }); }
+}
+updateLeaderboardUI();
+
+const saveScoreBtn = document.getElementById('saveScore'); if(saveScoreBtn) saveScoreBtn.addEventListener('click', ()=>{
+  const name = prompt('Skorunu kaydetmek için ismini gir (max 20 karakter):','Oyuncu'); if(!name) return; const lb = loadLeaderboard(); lb.push({ name: name.slice(0,20), score: Math.floor(player.mass), date: new Date().toISOString() }); lb.sort((a,b)=>b.score - a.score); saveLeaderboard(lb.slice(0,50)); updateLeaderboardUI(); alert('Skor kaydedildi!');
+});
+
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[c]; }); }
+
+// Başlangıç hareketi (hafif rastgele fare hareketi)
+(function slightMouseMove(){ setInterval(()=>{ mouse.x += (Math.random()-0.5)*60; mouse.y += (Math.random()-0.5)*60; mouse.x = Math.max(0, Math.min(W, mouse.x)); mouse.y = Math.max(0, Math.min(H, mouse.y)); }, 700); })();
+
+</script>
+</body>
+</html>
